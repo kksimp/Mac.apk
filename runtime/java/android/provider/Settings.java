@@ -336,7 +336,10 @@ public final class Settings {
             android.net.Uri.parse("content://settings/system");
 
         public static String getString(ContentResolver cr, String name) {
-            return SettingsStore.getString(SettingsStore.NS_SYSTEM, name);
+            String value = SettingsStore.getString(SettingsStore.NS_SYSTEM, name);
+            // Legacy callers may look up the secure Android ID through System.
+            return value == null && Secure.ANDROID_ID.equals(name)
+                    ? Secure.getString(cr, name) : value;
         }
         public static int getInt(ContentResolver cr, String name) throws SettingNotFoundException {
             return parseIntOrThrow(SettingsStore.getString(SettingsStore.NS_SYSTEM, name), name);

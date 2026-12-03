@@ -955,6 +955,7 @@ public class TypedArray implements AutoCloseable {
             // consulted first via entryNameOf, so this row is a no-op there
             // in the common case; kept here too for consistency and so the
             // same gap closes when no ResourceIndex is attached at all.
+            case android.R.attr.visibility: return "visibility";
             case 0x010103ac: return "fontFamily";
             case 0x01010532: return "font";
             case 0x01010533: return "fontWeight";
@@ -1338,6 +1339,15 @@ public class TypedArray implements AutoCloseable {
             v = r;
         }
         try { return Integer.parseInt(v); } catch (NumberFormatException ignored) {}
+        if (attrs[index] == android.R.attr.visibility) {
+            // The XML enum uses ordinals, while View.setVisibility uses flags.
+            return switch (v) {
+                case "visible" -> 0;
+                case "invisible" -> 1;
+                case "gone" -> 2;
+                default -> def;
+            };
+        }
         // v1.0.96: Material widgets pass enum-string values through
         // styled attrs (e.g. app:labelVisibilityMode="labeled" maps to
         // NavigationBarView.LABEL_VISIBILITY_LABELED = 1). AOSP's

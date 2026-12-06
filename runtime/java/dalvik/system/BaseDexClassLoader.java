@@ -192,6 +192,8 @@ public class BaseDexClassLoader extends URLClassLoader {
     @Override
     protected Class<?> findClass(String name) throws ClassNotFoundException {
         String bn = binaryName(name);
+        Class<?> dynamic = pathList.findClass(bn, null);
+        if (dynamic != null) return dynamic;
         try {
             return super.findClass(bn);
         } catch (LinkageError le) {

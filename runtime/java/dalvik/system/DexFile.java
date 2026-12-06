@@ -19,16 +19,18 @@
 //
 // On a real device the class names are read from the DEX's string/class tables
 // and loadClass routes through ART. Mac.apk has no DEX interpreter, so we run
-// the source file through com.macapk.dex (the same in-process DEX->JVM-bytecode
-// converter the primary app dex uses) into a jar, build an internal
-// URLClassLoader over it, enumerate the jar's classes for entries(), and resolve
-// loadClass through that loader (falling back to the caller's loader).
+// file-backed sources through com.macapk.dex into a jar. In-memory sources keep
+// their buffer views: native loaders can fill method bodies after registering
+// a DEX, so only class names are indexed at construction. Conversion waits for
+// the first matching class request. Sibling buffers share a conversion session
+// so references to interfaces and supertypes in another DEX stay correct.
 package dalvik.system;
 
 import java.io.File;
 import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -44,9 +46,23 @@ import java.util.zip.ZipFile;
 public final class DexFile {
 
     private final String name;
-    private final URL convertedJarUrl;        // com.macapk.dex output, or null
+    private volatile URL convertedJarUrl;        // com.macapk.dex output, or null
     private volatile URLClassLoader loader;   // lazily built over the jar
     private volatile boolean closed;
+    // Opaque handles, as in libcore. Native ART pointer layouts are not exposed
+    // by this JVM implementation; operations on the handle resolve this DexFile.
+    private Object mCookie = this;
+    private Object mInternalCookie = this;
+    // In-memory DEX state. Sibling DexFiles from makeInMemoryDexElements point
+    // memoryGroupOwner at the first member so they share one conversion session
+    // and open ephemeral jar without adding a nested class (which would move
+    // FRAMEWORK_ID). All shared mutations synchronize on memoryGroupOwner.
+    private volatile ZipFile memoryJar;
+    private ByteBuffer[] memoryBuffers;
+    private ClassLoader memoryParent;
+    private java.util.Set<String> memoryNames;
+    private DexFile memoryGroupOwner;
+    private int memoryGroupRefs;
 
     /** AOSP: open a DEX/JAR/APK by path. The conversion runs eagerly so a bad
      *  path fails here (AOSP throws IOException on a missing/invalid file). */
@@ -75,6 +91,111 @@ public final class DexFile {
         this.convertedJarUrl = convertedJarUrl;
     }
 
+    /** Register class metadata now, but take the code snapshot only when a
+     *  class is requested. Changes after that first conversion are not tracked.
+     *  Duplicated views preserve the caller's position and limit. */
+    DexFile(ByteBuffer[] buffers, ClassLoader definingLoader, DexPathList.Element[] elements)
+            throws IOException {
+        if (buffers == null || buffers.length == 0) {
+            throw new IOException("in-memory DEX buffers are empty");
+        }
+        name = null;
+        convertedJarUrl = null;
+        memoryParent = definingLoader;
+        memoryGroupOwner = this;
+        memoryGroupRefs = 1;
+        memoryBuffers = new ByteBuffer[buffers.length];
+        memoryNames = new java.util.LinkedHashSet<>();
+        try {
+            for (int i = 0; i < buffers.length; i++) {
+                if (buffers[i] == null) {
+                    throw new IOException("null in-memory DEX buffer at index " + i);
+                }
+                ByteBuffer view = buffers[i].duplicate().slice();
+                memoryBuffers[i] = view;
+                byte[] metadataSnapshot = new byte[view.remaining()];
+                view.duplicate().get(metadataSnapshot);
+                com.macapk.dex.DexFile dex = com.macapk.dex.DexFile.parse(metadataSnapshot);
+                for (var cls : dex.classes()) memoryNames.add(cls.name());
+            }
+        } catch (RuntimeException failure) {
+            throw new IOException("failed to index in-memory DEX", failure);
+        }
+    }
+
+    /** Keep each element's class-name/cookie identity while sharing the type
+     *  universe used to translate one ordered group of in-memory DEX buffers. */
+    static void shareMemoryConversion(List<DexFile> files) {
+        if (files.size() < 2) return;
+        DexFile owner = files.get(0);
+        List<ByteBuffer> buffers = new ArrayList<>();
+        for (DexFile file : files) Collections.addAll(buffers, file.memoryBuffers);
+        owner.memoryBuffers = buffers.toArray(new ByteBuffer[0]);
+        owner.memoryGroupRefs = files.size();
+        for (DexFile file : files) {
+            file.memoryGroupOwner = owner;
+            if (file != owner) {
+                file.memoryBuffers = null;
+                file.memoryGroupRefs = 0;
+            }
+        }
+    }
+
+    private ZipFile ensureMemoryJar(ClassLoader fallbackParent, String requestedClass)
+            throws IOException {
+        DexFile owner = this.memoryGroupOwner;
+        if (owner == null) return null;
+        if (closed) throw new IOException("DEX is closed");
+        ZipFile existing = owner.memoryJar;
+        if (existing != null) return existing;
+        synchronized (owner) {
+            if (closed) throw new IOException("DEX is closed");
+            if (owner.memoryJar != null) return owner.memoryJar;
+            if (owner.memoryBuffers == null) throw new IOException("DEX is closed");
+            System.err.println("[macapk] in-memory dex: converting " + owner.memoryBuffers.length
+                    + " buffer(s) on first load of " + requestedClass);
+            URL[] urls;
+            try {
+                urls = MacApkDexConverter.convertBuffersToJarUrls(owner.memoryBuffers);
+            } catch (RuntimeException failure) {
+                throw new IOException("failed to convert in-memory DEX", failure);
+            }
+            ZipFile openedJar = null;
+            URLClassLoader openedLoader = null;
+            try {
+                openedJar = new ZipFile(new File(urls[0].toURI()));
+                ClassLoader parent = owner.memoryParent != null ? owner.memoryParent : fallbackParent;
+                openedLoader = new URLClassLoader(urls, parent);
+                openedLoader.findResource("META-INF/MACAPK-OPEN-NOW");
+                owner.loader = openedLoader;
+                owner.convertedJarUrl = urls[0];
+                owner.memoryJar = openedJar;
+                return openedJar;
+            } catch (Exception failure) {
+                if (openedJar != null) {
+                    try { openedJar.close(); } catch (IOException ignored) {}
+                }
+                if (openedLoader != null) {
+                    try { openedLoader.close(); } catch (IOException ignored) {}
+                }
+                throw new IOException("failed to open converted in-memory DEX", failure);
+            } finally {
+                MacApkDexConverter.releaseEphemeral(urls);
+            }
+        }
+    }
+
+    private static String[] getClassNameList(Object cookie) {
+        if (cookie == null) return null;
+        if (!(cookie instanceof DexFile)) throw new IllegalArgumentException("invalid DEX cookie");
+        List<String> names = Collections.list(((DexFile) cookie).entries());
+        String[] dotted = new String[names.size()];
+        for (int i = 0; i < names.size(); i++) {
+            dotted[i] = names.get(i).replace('/', '.');
+        }
+        return dotted;
+    }
+
     /** AOSP: open a DEX file, applying optimizations to outputPathName. The
      *  output path / flags are device-optimization details with no analogue
      *  here; we ignore them and convert the source. */
@@ -100,17 +221,50 @@ public final class DexFile {
 
     @Override
     public String toString() {
-        return getName();
+        return name != null ? name : "<in-memory>";
     }
 
     /** AOSP: close the DexFile, releasing the mapped DEX. We close the backing
      *  URLClassLoader (best-effort). */
     public void close() throws IOException {
-        closed = true;
-        URLClassLoader l = loader;
-        if (l != null) {
-            l.close();
-            loader = null;
+        DexFile owner = this.memoryGroupOwner;
+        if (owner != null) {
+            ZipFile jarToClose = null;
+            URLClassLoader loaderToClose = null;
+            synchronized (owner) {
+                if (closed) return;
+                closed = true;
+                mCookie = null;
+                mInternalCookie = null;
+                if (--owner.memoryGroupRefs == 0) {
+                    jarToClose = owner.memoryJar;
+                    loaderToClose = owner.loader;
+                    owner.memoryJar = null;
+                    owner.loader = null;
+                    owner.convertedJarUrl = null;
+                    owner.memoryBuffers = null;
+                }
+            }
+            IOException first = null;
+            if (jarToClose != null) {
+                try { jarToClose.close(); } catch (IOException e) { first = e; }
+            }
+            if (loaderToClose != null) {
+                try { loaderToClose.close(); } catch (IOException e) { if (first == null) first = e; }
+            }
+            if (first != null) throw first;
+            return;
+        }
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            mCookie = null;
+            mInternalCookie = null;
+            URLClassLoader l = loader;
+            if (l != null) {
+                l.close();
+                loader = null;
+            }
         }
     }
 
@@ -179,13 +333,13 @@ public final class DexFile {
             Class<?> c = loader instanceof BaseDexClassLoader
                     ? ((BaseDexClassLoader) loader).defineClassFromDexFile(binary, bytes)
                     : PlainDefiner.define(loader, binary, bytes);
-            System.err.println("[macapk] DexFile " + name + ": defined " + binary + " in "
+            System.err.println("[macapk] DexFile " + this + ": defined " + binary + " in "
                     + loader.getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(loader))
                     + (c.getClassLoader() == loader ? "" : " (class is held by " + c.getClassLoader() + ")"));
             return c;
         } catch (LinkageError | SecurityException e) {
             // AOSP's silent-null path: the dex has the class but it could not be defined.
-            System.err.println("[macapk] DexFile " + name + ": define " + binary + " failed: " + e);
+            System.err.println("[macapk] DexFile " + this + ": define " + binary + " failed: " + e);
             if (suppressed != null) suppressed.add(e);
             return null;
         }
@@ -238,10 +392,33 @@ public final class DexFile {
         }
     }
 
-    /** The converted .class bytes for a slash-form name, or null. */
+    /** The .class bytes for a slash-form name, or null. Name-only misses must
+     *  not trigger conversion of a buffer whose native loader is still filling it. */
     private byte[] classBytes(String slashName) {
-        if (convertedJarUrl == null) return null;
-        try (ZipFile zf = new ZipFile(new File(convertedJarUrl.toURI()))) {
+        if (closed) return null;
+        if (memoryNames != null) {
+            if (!memoryNames.contains(slashName)) return null;
+            ZipFile jar;
+            try {
+                jar = ensureMemoryJar(null, slashName);
+            } catch (IOException failure) {
+                System.err.println("[macapk] in-memory dex: " + slashName + ": " + failure);
+                return null;
+            }
+            if (jar == null || closed) return null;
+            try {
+                ZipEntry entry = jar.getEntry(slashName + ".class");
+                if (entry == null) return null;
+                try (java.io.InputStream input = jar.getInputStream(entry)) {
+                    return input.readAllBytes();
+                }
+            } catch (IOException | IllegalStateException failure) {
+                return null;
+            }
+        }
+        URL url = convertedJarUrl;
+        if (url == null) return null;
+        try (ZipFile zf = new ZipFile(new File(url.toURI()))) {
             ZipEntry ze = zf.getEntry(slashName + ".class");
             if (ze == null) return null;
             try (java.io.InputStream in = zf.getInputStream(ze)) {
@@ -261,11 +438,14 @@ public final class DexFile {
      *  loadClassBinaryName directly need it.) We read the converted jar's
      *  .class entries, which are already slash-separated zip paths. */
     public Enumeration<String> entries() {
-        if (convertedJarUrl == null) return Collections.emptyEnumeration();
+        if (closed) return Collections.emptyEnumeration();
+        if (memoryNames != null) return Collections.enumeration(memoryNames);
+        URL url = convertedJarUrl;
+        if (url == null) return Collections.emptyEnumeration();
         List<String> names = new ArrayList<>();
         File jar;
         try {
-            jar = new File(convertedJarUrl.toURI());
+            jar = new File(url.toURI());
         } catch (Exception e) {
             return Collections.enumeration(names);
         }
@@ -302,6 +482,12 @@ public final class DexFile {
     }
 
     private URLClassLoader internalLoader(ClassLoader parent) {
+        DexFile owner = this.memoryGroupOwner;
+        if (owner != null) {
+            try { ensureMemoryJar(parent, "<internal-loader>"); }
+            catch (IOException e) { throw new IllegalStateException(e); }
+            return owner.loader;
+        }
         URLClassLoader l = loader;
         if (l == null) {
             synchronized (this) {

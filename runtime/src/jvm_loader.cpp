@@ -611,6 +611,11 @@ void StartJvm(const JvmConfig& cfg, JavaVM** out_vm, JNIEnv** out_env) {
     // swallow NoSuchField/NoSuchMethodException but NOT InaccessibleObject-
     // Exception, which is why the failure is fatal rather than degraded.
     owned_options.push_back("--add-opens=java.base/java.util=ALL-UNNAMED");
+    // Open java.util.concurrent for the same reason: ART has no module system,
+    // so Android apps and wrappers reflectively access private members such as
+    // java.util.concurrent.TimeUnit.NANO_SCALE via setAccessible(true).
+    // Opening the package only permits reflection and cannot regress other code.
+    owned_options.push_back("--add-opens=java.base/java.util.concurrent=ALL-UNNAMED");
     // v1.0.1641: java.lang too. ART has no module system, so an Android app can
     // setAccessible(true) on any java.lang member, and Meta's dextricks does:
     // MultiDexClassLoader.<clinit> reads java.lang.ClassLoader.parent (the

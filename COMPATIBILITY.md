@@ -2,7 +2,7 @@
 
 Which Android apps run on Mac.apk, tested by hand on a Mac. Updated 2026-11-25.
 
-**79 apps tested:** ✅ 57 work · ⚠️ 14 partly work · ❌ 7 don't work yet · ❔ 1 not tested yet
+**79 apps tested:** ✅ 58 work · ⚠️ 14 partly work · ❌ 7 don't work yet · ❔ 1 not tested yet
 
 **Legend:** ✅ yes · ⚠️ partly · ❌ not yet · ❔ not tested yet. **Works** means you can use the app or play the game; **Sound** means its audio plays. An app tested at more than one version has a row for each, newest first.
 

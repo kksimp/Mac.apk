@@ -1045,7 +1045,10 @@ public class Dialog implements DialogInterface, android.content.DialogInterface.
             }
         }
         @Override public void setContentView(android.view.View v) {
-            ensureDecor(); if (v != null) { content.removeAllViews(); content.addView(v); }
+            // PhoneWindow.setContentView(View) supplies fresh full-size content params.
+            setContentView(v, new android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT));
         }
         @Override public void setContentView(android.view.View v, android.view.ViewGroup.LayoutParams p) {
             ensureDecor(); if (v != null) { content.removeAllViews(); content.addView(v, p); }

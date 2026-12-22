@@ -106,8 +106,8 @@ public class SQLiteCursorImpl extends AbstractWindowedCursor {
         // A window must EXIST while the cursor is open, because
         // AbstractWindowedCursor.checkPosition reads "no window" as
         // StaleDataException -- the answer a CLOSED cursor is supposed to
-        // give. It carries metadata only (row values come off the statement),
-        // and close() drops it so the stale case starts answering correctly.
+        // give. Row values normally come from the statement. getWindow()
+        // fills the window for callers that need direct access to its rows.
         CursorWindow w = new CursorWindow("macapk-sqlite");
         w.setStartPosition(0);
         mWindow = w;
@@ -204,15 +204,9 @@ public class SQLiteCursorImpl extends AbstractWindowedCursor {
         return -1;
     }
 
-    /** Metadata-only window. App code (Google Calculator's history layer)
-     *  reads getWindow().getStartPosition()/getNumRows() for sizing; row
-     *  VALUES come from the statement via the getters below, so the window
-     *  carries only the row count. Filled on demand because getCount()
-     *  enumerates. */
+    /** Populate the window when requested by a caller that reads it directly. */
     @Override public CursorWindow getWindow() {
-        if (mWindow != null) {
-            mWindow.macapkSetNumRows(closed ? 0 : getCount());
-        }
+        if (mWindow != null) fillWindow(0, mWindow);
         return mWindow;
     }
 

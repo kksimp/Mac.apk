@@ -70,7 +70,8 @@ public final class Bitmap implements android.os.Parcelable {
      *  drawing target via createBitmapWithCanvasBacking. Stays null
      *  for createBitmap(w,h,Config) and BitmapFactory paths so
      *  AndEngine's sprite atlas flow is unaffected. */
-    private BufferedImage awtImage;
+    // Host rendering internals should stay out of reflective serialization.
+    private transient BufferedImage awtImage;
     /** v1.0.426 Tier-2: AOSP mutability. createBitmap(...) returns a MUTABLE
      *  bitmap; BitmapFactory.decode* returns an IMMUTABLE one. Was hardwired
      *  false, so code that checks isMutable() before drawing into / reconfiguring
@@ -2040,8 +2041,8 @@ public final class Bitmap implements android.os.Parcelable {
     // a REPLACED buffer (new array) or a size change rebuilds the view. The external array
     // makes the DataBuffer UNTRACKABLE, so Java2D never caches a stale copy of it.
     // MACAPK_BITMAP_ARGB_VIEW=0 restores the per-draw setRGB copy. Gate: debug/argbview_gate.sh.
-    private BufferedImage argbView;
-    private int[] argbViewSrc;
+    private transient BufferedImage argbView;
+    private transient int[] argbViewSrc;
     static final boolean ARGB_VIEW = !"0".equals(System.getenv("MACAPK_BITMAP_ARGB_VIEW"));
     private static final java.awt.image.DirectColorModel ARGB_CM =
         (java.awt.image.DirectColorModel) java.awt.image.ColorModel.getRGBdefault();

@@ -29,6 +29,8 @@ public class PopupWindow {
     public static final int INPUT_METHOD_NOT_NEEDED     = 2;
 
     private Context context;
+    // AOSP field used by popup libraries to install a WindowManager proxy.
+    private android.view.WindowManager mWindowManager;
     private View contentView;
     private int width  = ViewGroup.LayoutParams.WRAP_CONTENT;
     private int height = ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -71,6 +73,7 @@ public class PopupWindow {
     public PopupWindow(Context c, android.util.AttributeSet a, int s) { this(c, a, s, 0); }
     public PopupWindow(Context c, android.util.AttributeSet a, int s, int r) {
         this.context = c;
+        mWindowManager = macapkWindowManager();
         macapkApplyStyle(c, a, s, r);
     }
 
@@ -92,12 +95,15 @@ public class PopupWindow {
         }
     }
     public PopupWindow(int w, int h)                              { this.width = w; this.height = h; }
-    public PopupWindow(View contentView)                          { this.contentView = contentView; }
-    public PopupWindow(View contentView, int w, int h)            { this.contentView = contentView; this.width = w; this.height = h; }
+    public PopupWindow(View contentView)                          { setContentView(contentView); }
+    public PopupWindow(View contentView, int w, int h)            { this(contentView); this.width = w; this.height = h; }
     public PopupWindow(View contentView, int w, int h, boolean focusable) { this(contentView, w, h); this.focusable = focusable; }
 
     public View   getContentView()                  { return contentView; }
-    public void   setContentView(View v)            { this.contentView = v; }
+    public void setContentView(View v) {
+        this.contentView = v;
+        if (mWindowManager == null) mWindowManager = macapkWindowManager();
+    }
     public int    getWidth()                        { return width; }
     public void   setWidth(int w)                   { this.width = w; }
     public int    getHeight()                       { return height; }
@@ -378,7 +384,8 @@ public class PopupWindow {
 
     /** AOSP PopupWindow.invokePopup (PopupWindow.java:1570-1583). */
     private void invokePopup(android.view.WindowManager.LayoutParams p) {
-        android.view.WindowManager wm = macapkWindowManager();
+        if (mWindowManager == null) mWindowManager = macapkWindowManager();
+        android.view.WindowManager wm = mWindowManager;
         if (wm == null || mDecorView == null) { showing = false; return; }
         wm.addView(mDecorView, p);
         mAddedTo = wm;

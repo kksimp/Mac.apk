@@ -18,6 +18,36 @@ import java.util.Deque;
 public final class ActivityHost {
     private static final String TAG = "Mac.apk.ActivityHost";
 
+    /** Activities that actually received Application.dispatchActivityCreated.
+     *
+     *  AOSP fires onActivityCreated/onActivityPostCreated on Activity.performCreate's
+     *  tail, unconditionally -- the `mFinished` guards in ActivityThread cover only
+     *  onStart / onResume / onPostCreate. Our performLaunchActivity deliberately
+     *  returns early for an activity that called finish() during onCreate, because
+     *  our Activity.finish() runs the WHOLE teardown synchronously and driving a
+     *  torn-down activity forward resurrects a dead LifecycleRegistry.
+     *
+     *  The cost of that early return is an UNBALANCED callback pair: the teardown
+     *  has already fired onActivityDestroyed, yet onActivityCreated never fired.
+     *  Any ActivityLifecycleCallbacks that counts live activities is then off by
+     *  one for the rest of the process. Measured on a UE4 game whose splash
+     *  activity finishes inside onCreate: the SDK's activity tracker counted one
+     *  activity too few and treated the LATER, legitimate destroy of a transient
+     *  activity as "last activity destroyed = game quit", which nulls its
+     *  anti-addiction singleton. Every anti-addiction query after that ran on a
+     *  never-initialised config (null game id) and threw inside
+     *  URLEncoder.encode, so the login loading dialog never got its result and
+     *  the game sat on a black screen forever.
+     *
+     *  Since the created callback cannot be emitted in the right order without
+     *  reordering the synchronous teardown, the honest fix is to report NEITHER
+     *  phase for such an activity: destroy is only dispatched for activities whose
+     *  created was dispatched. Callbacks that never saw the activity being created
+     *  never acquired per-activity state, so nothing leaks. */
+    private static final java.util.Map<Activity, Boolean> sCreatedDispatched =
+        java.util.Collections.synchronizedMap(
+            new java.util.WeakHashMap<Activity, Boolean>());
+
     // ---- START RESOLUTION (v1.0.1652; docs/cross-app-launch-and-implicit-
     // start-design_2026-09-26.md stages 2a/2b/2d/2e). Each is read ONCE (the JDK
     // caches the environment at startup, so this is the value a per-call read
@@ -560,7 +590,13 @@ public final class ActivityHost {
                 }
             }
             runTolerant(a, "onDestroy", new Class<?>[0], new Object[0]);
-            if (app != null) app.dispatchActivityDestroyed(a);
+            // Only report destroy for an activity whose created was reported.
+            // See sCreatedDispatched: an activity that finished inside onCreate
+            // never got dispatchActivityCreated, and an unmatched destroy shifts
+            // every ActivityLifecycleCallbacks live-activity count.
+            if (app != null && sCreatedDispatched.remove(a) != null) {
+                app.dispatchActivityDestroyed(a);
+            }
             // ON_DESTROY walks the registry down (ON_PAUSE/ON_STOP/ON_DESTROY in
             // order), firing androidx's ViewModelStore.clear + recomposer teardown.
             driveLifecycleTo(a, "DESTROYED");
@@ -3800,6 +3836,7 @@ public final class ActivityHost {
         // the post-onCreate phases in AOSP order: onActivityCreated then
         // onActivityPostCreated (performCreate's last line).
         if (app != null) {
+            sCreatedDispatched.put(activity, Boolean.TRUE);
             app.dispatchActivityCreated(activity, null);
             app.dispatchActivityPostCreated(activity, null);
         }

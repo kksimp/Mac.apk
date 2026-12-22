@@ -59396,12 +59396,14 @@ extern "C" void* __macapk_arm64_libunity_memalign(size_t align, size_t n) {
 // untagged Stage-6 image picks it up. libunity keeps its own tagged
 // `__macapk_arm64_libunity_mmap` (low-arena) shim; this generic one
 // never shadows it.
+static constexpr int kLinuxMapShared    = 0x0001;
+static constexpr int kLinuxMapPrivate   = 0x0002;
+static constexpr int kLinuxMapTypeMask  = 0x000f;
+static constexpr int kLinuxMapFixed     = 0x0010;
+static constexpr int kLinuxMapAnonymous = 0x0020;
+static constexpr int kLinuxMapNoreserve = 0x4000;
+
 static inline int macapk_bionic_to_mac_mmap_flags(int lin) {
-    constexpr int kLinuxMapShared    = 0x0001;
-    constexpr int kLinuxMapPrivate   = 0x0002;
-    constexpr int kLinuxMapFixed     = 0x0010;
-    constexpr int kLinuxMapAnonymous = 0x0020;
-    constexpr int kLinuxMapNoreserve = 0x4000;
     int mac = 0;
     // SHARED / PRIVATE / FIXED share the same bit value on macOS, copy
     // them straight across.
@@ -59416,12 +59418,31 @@ static inline int macapk_bionic_to_mac_mmap_flags(int lin) {
 extern "C" void* __macapk_arm64_mmap(void* addr, size_t length, int prot,
                                         int flags, int fd, off_t offset) {
     int mac_flags = macapk_bionic_to_mac_mmap_flags(flags);
-    // Android lets anonymous memory be writable and executable at once; macOS arm64 refuses it.
-    // Map it RW and let guest_jit_pages.h move pages between RW and RX on fault (Mono's code
-    // manager is the common caller).
-    const bool jit_rwx = (flags & 0x20) && fd < 0
+    // Darwin refuses mmap(PROT_EXEC) on unsigned ELF files, including a loader
+    // remapping its own image with MAP_FIXED. Stage private file mappings without
+    // EXEC, as arm64_native.cpp does for ELF segments, then apply the requested
+    // execution semantics. Keep the actual file mapping: pread into anonymous
+    // memory would lose lazy paging, file-offset and past-EOF/SIGBUS semantics.
+    const bool private_file_exec = fd >= 0 && !(flags & kLinuxMapAnonymous)
+        && (flags & kLinuxMapTypeMask) == kLinuxMapPrivate && (prot & PROT_EXEC);
+    // Android permits persistent RWX; macOS arm64 does not. This applies to
+    // private file mappings as well as anonymous JIT memory. The existing fault
+    // handler moves their host pages between RW and RX on demand.
+    const bool jit_rwx = (((flags & kLinuxMapAnonymous) && fd < 0) || private_file_exec)
         && (prot & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC);
-    void* p = mmap(addr, length, jit_rwx ? (prot & ~PROT_EXEC) : prot, mac_flags, fd, offset);
+    void* p = mmap(addr, length, (jit_rwx || private_file_exec) ? (prot & ~PROT_EXEC) : prot,
+                   mac_flags, fd, offset);
+    // A successful replacement owns fresh pages. Do not retain an old RWX
+    // grant when MAP_FIXED replaces those pages with a read-only mapping.
+    if (p != MAP_FAILED && (flags & kLinuxMapFixed))
+        macapk::jitpages::forget((uintptr_t)p, (uintptr_t)p + length);
+    if (p != MAP_FAILED && private_file_exec && !jit_rwx
+            && ::mprotect(p, length, prot) != 0) {
+        const int error = errno;
+        munmap(p, length);
+        errno = error;
+        p = MAP_FAILED;
+    }
     if (jit_rwx && p != MAP_FAILED) {
         if (!macapk::jitpages::add((uintptr_t)p, (uintptr_t)p + length)) {
             munmap(p, length);
@@ -59441,12 +59462,14 @@ extern "C" void* __macapk_arm64_mmap(void* addr, size_t length, int prot,
     // shares the big cage with heap data (not selectively MAP_JIT-able).
     bool jitmap = std::getenv("MACAPK_JITMAP_TRACE") != nullptr;
     if (c < 24 || p == MAP_FAILED || (jitmap && length >= 0x100000)) {
+        const int saved_errno = errno;
         std::fprintf(stderr,
             "[arm64-mmap] mmap(addr=%p len=%zu prot=0x%x lin_flags=0x%x "
             "-> mac_flags=0x%x fd=%d off=%lld) -> %p%s\n",
             addr, length, prot, flags, mac_flags, fd,
             static_cast<long long>(offset), p,
             p == MAP_FAILED ? "  (FAILED)" : "");
+        errno = saved_errno;
     }
     return p;
 }

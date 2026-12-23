@@ -66,6 +66,7 @@ public final class DisplayConfig {
     // ---- the committed display ------------------------------------------------
 
     private static volatile int sRealW, sRealH;   // px; 0 until Boot seeds
+    private static volatile int sRealDpi = DisplayMetrics.DENSITY_DEVICE_STABLE;
 
     /** The committed display width in px (decor included). Falls back to the
      *  native canvas before Boot has seeded, which is exactly the old answer. */
@@ -104,8 +105,8 @@ public final class DisplayConfig {
     // ---- the pure derivation ---------------------------------------------------
 
     /** Fill `m` and the display-derived fields of `c` for a real display of
-     *  realW x realH px. Density fields of `m` are kept (the density is fixed
-     *  for the process, at the launch screen's). Reads the decor accessors, which read the COMMITTED display, so
+     *  realW x realH px. Density fields of `m` come from the same window as the pixel size.
+     *  Reads the decor accessors, which read the COMMITTED display, so
      *  the caller commits the size first.
      *
      *  AOSP (android14-release DisplayContent):
@@ -184,7 +185,7 @@ public final class DisplayConfig {
     // ---- the resize signal -----------------------------------------------------
 
     private static final Object sLock = new Object();
-    private static int sPendingW, sPendingH;
+    private static int sPendingW, sPendingH, sPendingDpi;
     private static boolean sCommitPosted;
     private static boolean sApplying;
     private static android.os.Handler sOwnerHandler;
@@ -206,13 +207,13 @@ public final class DisplayConfig {
      *  freeze on a hand-drag resize was observed on that build.
      *  The first-surface (boot) fire ignores the answer. Answers true when the
      *  display model is off, so nothing is ever held then. */
-    public static boolean macapkNoteSurfaceSize(int w, int h) {
+    public static boolean macapkNoteSurfaceSize(int w, int h, int dpi) {
         if (!RESIZE_ON || w <= 0 || h <= 0) return true;
         if (!android.os.Looper.MACAPK_REAL_LOOPER) {
             // The legacy looper has no owner thread to serialize on; a post
             // there lands in GLOBAL_QUEUE, which a renderer-path frame never
             // drains, so the flag below could stick. Commit inline instead.
-            synchronized (sLock) { sPendingW = w; sPendingH = h; }
+            synchronized (sLock) { sPendingW = w; sPendingH = h; sPendingDpi = dpi; }
             commitPending();
             return true;
         }
@@ -220,7 +221,8 @@ public final class DisplayConfig {
         synchronized (sLock) {
             sPendingW = w;
             sPendingH = h;
-            if (!sCommitPosted && !sApplying && w == sRealW && h == sRealH) return true;
+            sPendingDpi = dpi;
+            if (!sCommitPosted && !sApplying && w == sRealW && h == sRealH && dpi == sRealDpi) return true;
             if (sCommitPosted) return false;   // the queued commit takes the newest size
             hd = ownerHandler();
             if (hd == null) return true;       // no main Looper yet: Boot seeds from the canvas
@@ -251,17 +253,18 @@ public final class DisplayConfig {
      *  committed one. Idempotent, so ViewCanvasDriver.doSurfaceChanged can call
      *  it unconditionally before it measures. */
     public static void commitPending() {
-        int w, h;
+        int w, h, dpi;
         synchronized (sLock) {
             sCommitPosted = false;
             w = sPendingW;
             h = sPendingH;
+            dpi = sPendingDpi;
             sApplying = true;
         }
         try {
             if (!RESIZE_ON || w <= 0 || h <= 0) return;
-            if (w == sRealW && h == sRealH) return;
-            apply(w, h);
+            if (w == sRealW && h == sRealH && dpi == sRealDpi) return;
+            apply(w, h, dpi, false);
         } catch (Throwable t) {
             NativeLog.w(TAG, "display commit " + w + "x" + h + " threw: " + t);
         } finally {
@@ -288,17 +291,18 @@ public final class DisplayConfig {
      *  changed. The frame that later reports this drawable size then finds it
      *  committed (macapkNoteSurfaceSize answers true at once), so there is ONE
      *  commit per transition. A no-op before Boot has seeded the display. */
-    public static void macapkCommitPolicyBox(int w, int h) {
+    public static void macapkCommitPolicyBox(int w, int h, int dpi) {
         if (!RESIZE_ON || w <= 0 || h <= 0) return;
         if (sRealW <= 0 || sRealH <= 0) return;
         synchronized (sLock) {
             sPendingW = w;
             sPendingH = h;
+            sPendingDpi = dpi;
             sApplying = true;
         }
         try {
-            if (w == sRealW && h == sRealH) return;
-            apply(w, h, true);
+            if (w == sRealW && h == sRealH && dpi == sRealDpi) return;
+            apply(w, h, dpi, true);
         } catch (Throwable t) {
             NativeLog.w(TAG, "policy box commit " + w + "x" + h + " threw: " + t);
         } finally {
@@ -308,11 +312,9 @@ public final class DisplayConfig {
 
     // ---- the commit ---------------------------------------------------------------
 
-    private static void apply(int w, int h) { apply(w, h, false); }
-
     /** @param activityTransition a window-policy activity transition's box
      *  (macapkCommitPolicyBox): no delivery to the top activity, no traversal. */
-    private static void apply(int w, int h, boolean activityTransition) {
+    private static void apply(int w, int h, int dpi, boolean activityTransition) {
         final int oldW = sRealW, oldH = sRealH;
         // A host window resize / rotate is not input, so not in a recording: note it
         // (a replay refuses at the next `window` line unless the size comes back).
@@ -323,6 +325,7 @@ public final class DisplayConfig {
         // device before the configuration change is delivered.
         sRealW = w;
         sRealH = h;
+        sRealDpi = dpi;
         final android.app.Application app = android.app.Application.macapk_get();
         final Resources res = (app != null) ? app.getResources() : null;
         final Configuration cur = (res != null) ? res.getConfiguration() : null;
@@ -334,6 +337,12 @@ public final class DisplayConfig {
         final Configuration next = new Configuration(cur);
         final DisplayMetrics m = new DisplayMetrics();
         m.setTo(res.getDisplayMetrics());
+        if (dpi != m.densityDpi) {
+            m.densityDpi = dpi;
+            m.density = dpi / (float) DisplayMetrics.DENSITY_DEFAULT;
+            m.scaledDensity = m.density * cur.fontScale;
+            m.xdpi = m.ydpi = dpi;
+        }
         compute(w, h, m, next, false);
         final int diff = cur.diff(next);
         final boolean bounds = boundsDiffer(cur, next);

@@ -53,7 +53,7 @@ void CocoaSetTopActivityConfigChanges(int real_config_changes);
 bool CocoaActivityWindowTransition(const std::string& component, int event, bool occludes,
                                    bool has_request, int request, int behind,
                                    int real_config_changes, int token, int cover_token,
-                                   int* app_w_px, int* app_h_px, int* change);
+                                   int* app_w_px, int* app_h_px, int* change, int* dpi);
 void CocoaApplyWindowOrientationFor(const std::string& component, int token,
                                     int screen_orientation, int behind);
 int  CocoaWindowOverrideOrientation(const std::string& component, int record_orientation);
@@ -194,19 +194,19 @@ jintArray Cocoa_activityWindowTransition(JNIEnv* env, jclass, jstring component,
                                          jboolean occludes, jboolean has_request, jint request,
                                          jint behind, jint real_config_changes, jint token,
                                          jint cover_token) {
-    int w = 0, h = 0, change = 0;
+    int w = 0, h = 0, change = 0, dpi = 0;
     if (!CocoaActivityWindowTransition(WindowComponentString(env, component),
                                        static_cast<int>(event), occludes == JNI_TRUE,
                                        has_request == JNI_TRUE, static_cast<int>(request),
                                        static_cast<int>(behind),
                                        static_cast<int>(real_config_changes),
                                        static_cast<int>(token), static_cast<int>(cover_token),
-                                       &w, &h, &change))
+                                       &w, &h, &change, &dpi))
         return nullptr;
-    jintArray out = env->NewIntArray(3);
+    jintArray out = env->NewIntArray(4);
     if (!out) return nullptr;
-    const jint v[3] = {static_cast<jint>(w), static_cast<jint>(h), static_cast<jint>(change)};
-    env->SetIntArrayRegion(out, 0, 3, v);
+    const jint v[4] = {static_cast<jint>(w), static_cast<jint>(h), static_cast<jint>(change), static_cast<jint>(dpi)};
+    env->SetIntArrayRegion(out, 0, 4, v);
     return out;
 }
 

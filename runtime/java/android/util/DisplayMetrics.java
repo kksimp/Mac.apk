@@ -58,13 +58,8 @@ public class DisplayMetrics {
      *  window, a secondary display). Apps use it as the invariant denominator
      *  when they need a size that must not move when the display is rescaled.
      *
-     *  Mac.apk models exactly ONE display whose density is decided once, at
-     *  launch, from the screen the app opens on (v1.0.2187; 320 on Retina, 160
-     *  on a 1x monitor, so one dp is one Mac point on both), and has no
-     *  display-size setting and no runtime density override, so the device's
-     *  stable density and the current density are genuinely the same number
-     *  here. It is read through the same ro.sf.lcd_density property AOSP
-     *  reads, so `getprop` and this field agree.
+     *  The stable value comes from ro.sf.lcd_density at launch. Live resource
+     *  metrics follow the window when it moves between 1x and 2x displays.
      *
      *  WHERE WE STILL DIFFER FROM A DEVICE: on a real phone this is whatever
      *  that phone shipped with (Pixel 8 = 420, Pixel 8 Pro = 480, an emulator's

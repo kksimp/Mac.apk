@@ -3864,6 +3864,14 @@ public class LayoutInflater {
                     && !(view instanceof android.widget.AutoCompleteTextView)) {
                 defStyleAttr = macapkDefStyleAttrFor("EditText");
             }
+            // An app's own Button subclass, by the constructor it used.
+            boolean buttonSubclass = false;
+            if (defStyleAttr == null && view instanceof android.widget.Button
+                    && !(view instanceof android.widget.CompoundButton)
+                    && ((android.widget.Button) view).macapkUsesButtonStyle()) {
+                defStyleAttr = "buttonStyle";
+                buttonSubclass = true;
+            }
             if (defStyleAttr == null) {
                 if (trace) android.util.Log.i("Mac.apk.DefStyle", "skip class=" + cn);
                 return;
@@ -3875,7 +3883,14 @@ public class LayoutInflater {
             Object appTheme = ri.getClass()
                 .getMethod("getApplicationThemeName").invoke(ri);
             if (!(appTheme instanceof String)) return;
-            Object sr = mResolve.invoke(ri, appTheme, defStyleAttr);
+            Object sr = null;
+            if (buttonSubclass) {
+                // The view's own theme: libraries inflate a button under a
+                // ContextThemeWrapper whose overlay names its buttonStyle.
+                android.content.res.Resources.Theme theme = view.getContext().getTheme();
+                if (theme != null) sr = theme.macapkResolveAttrRawHonest(defStyleAttr);
+            }
+            if (sr == null) sr = mResolve.invoke(ri, appTheme, defStyleAttr);
             if (trace) android.util.Log.i("Mac.apk.DefStyle",
                 "cn=" + cn + " appTheme=" + appTheme + " " + defStyleAttr + "=" + sr);
             if (!(sr instanceof String)) return;

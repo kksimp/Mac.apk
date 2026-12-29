@@ -5,8 +5,19 @@ import android.content.Context;
 // setting it here the label drew top-left (FrozenBubble's menu buttons, any
 // button-driven UI). Apps can still override via setGravity / android:gravity.
 public class Button extends TextView {
+    /** AOSP's two-argument constructor is the one that asks for buttonStyle; a
+     *  subclass passing its own defStyleAttr (or 0) opts out. The inflater,
+     *  which applies the style here, reads this. */
+    private boolean macapkUsesButtonStyle;
+
+    public final boolean macapkUsesButtonStyle() { return macapkUsesButtonStyle; }
+
     public Button(Context c) { super(c); init(); macapkApplyDefaultButtonStyle(c); }
-    public Button(Context c, android.util.AttributeSet a) { super(c, a); init(); }
+    public Button(Context c, android.util.AttributeSet a) {
+        super(c, a);
+        init();
+        macapkUsesButtonStyle = true;
+    }
     public Button(Context c, android.util.AttributeSet a, int s) { super(c, a, s); init(); }
     private void init() { setGravity(android.view.Gravity.CENTER); }
 

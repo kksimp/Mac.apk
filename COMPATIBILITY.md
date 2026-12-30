@@ -2,7 +2,7 @@
 
 Which Android apps run on Mac.apk, tested by hand on a Mac. Updated 2026-11-25.
 
-**79 apps tested:** ✅ 57 work · ⚠️ 14 partly work · ❌ 7 don't work yet · ❔ 1 not tested yet
+**79 apps tested:** ✅ 58 work · ⚠️ 14 partly work · ❌ 7 don't work yet · ❔ 1 not tested yet
 
 **Legend:** ✅ yes · ⚠️ partly · ❌ not yet · ❔ not tested yet. **Works** means you can use the app or play the game; **Sound** means its audio plays. An app tested at more than one version has a row for each, newest first.
 
@@ -102,3 +102,4 @@ Which Android apps run on Mac.apk, tested by hand on a Mac. Updated 2026-11-25.
 | **VLC** | 3.7.1 | ✅ | ❔ | Runs and can access your files after you grant All file access. |
 | **Wikipedia** | 50610-r-2026-10-06 | ✅ | ❔ | Night mode bugs. |
 | **Wikipedia** | 50591-r-2026-06-02 | ✅ | ❔ |  |
+| **kinzoo messenger** | latest | ✅ | ✅ |  Works perfectly message sending works too|

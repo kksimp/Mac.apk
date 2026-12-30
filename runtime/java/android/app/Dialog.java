@@ -1167,6 +1167,7 @@ public class Dialog implements DialogInterface, android.content.DialogInterface.
                 catch (Throwable ignored) { }
                 mDecorAdded = decor;
                 mAddedTo = (android.view.WindowManager) wm;
+                onAttachedToWindow();
             }
         } catch (Throwable t) { /* dialog still runs its lifecycle */ }
         // AOSP posts this (Dialog.show -> sendShowMessage -> ListenersHandler
@@ -1485,6 +1486,7 @@ public class Dialog implements DialogInterface, android.content.DialogInterface.
         try {
             if (mAddedTo != null && mDecorAdded != null) {
                 mAddedTo.removeView(mDecorAdded);
+                onDetachedFromWindow();
             }
         } catch (Throwable ignored) {}
         mDecorAdded = null; mAddedTo = null;

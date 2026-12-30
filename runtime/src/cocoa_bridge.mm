@@ -5014,10 +5014,10 @@ int CocoaPhoneHeight() { SFTRACE("CocoaPhoneHeight -> %d", g_phone_h); return g_
 // DisplayInfo.logicalDensityDpi a panel ships with) is a property of the
 // DISPLAY, and resources then pick the bucket nearest it. Decided ONCE per
 // process, as AOSP's write-once property and DisplayMetrics.DENSITY_DEVICE_STABLE
-// are; the window moving to a screen of another scale later changes the
-// surface's pixels, not the density (docs/display-density-follows-screen_2026-10-15.md).
+// are. The live display metrics follow the window's backing scale separately.
 //
 // MACAPK_DISPLAY_DENSITY=<dpi> pins it; 320 is the pre-v1.0.2187 fixed model.
+static bool g_density_pinned = false;
 int CocoaDisplayDensityDpi() {
     static int s_dpi = 0;
     static dispatch_once_t s_once;
@@ -5029,6 +5029,7 @@ int CocoaDisplayDensityDpi() {
             const long v = std::strtol(e, &end, 10);
             if (end && *end == '\0' && v >= 120 && v <= 640) {
                 s_dpi = (int) v;
+                g_density_pinned = true;
                 why = "MACAPK_DISPLAY_DENSITY";
             } else {
                 std::fprintf(stderr, "[macapk] MACAPK_DISPLAY_DENSITY=%s not understood "
@@ -5052,6 +5053,10 @@ int CocoaDisplayDensityDpi() {
                      s_dpi, s_dpi / 160.0, why, (double) scale);
     });
     return s_dpi;
+}
+static int window_density_dpi(float scale) {
+    const int boot = CocoaDisplayDensityDpi();
+    return g_density_pinned ? boot : (int) std::lround(160.0f * scale);
 }
 float CocoaDisplayDensity() { return (float) CocoaDisplayDensityDpi() / 160.0f; }
 
@@ -5179,7 +5184,7 @@ static winpolicy::DisplayBudget measured_window_budget(NSWindow* w) {
     b.width_px = (int) std::lround(cs.width * bs);
     b.height_px = (int) std::lround(cs.height * bs);
     b.backing_scale = bs;
-    b.density = CocoaDisplayDensity();
+    b.density = window_density_dpi(bs) / 160.0f;
     return b;
 }
 
@@ -5350,7 +5355,7 @@ static bool activity_window_transition_main(const std::string& component, int ev
                                             bool occludes, bool has_request, int request,
                                             int behind, int real_config_changes, int token,
                                             int cover_token, int* app_w_px, int* app_h_px,
-                                            int* change) {
+                                            int* change, int* dpi) {
     if (!g_wp.active) return false;
     const winpolicy::ActivityEvent ev = event == 1 ? winpolicy::ActivityEvent::kStartRoot
                                       : event == 2 ? winpolicy::ActivityEvent::kReveal
@@ -5395,6 +5400,7 @@ static bool activity_window_transition_main(const std::string& component, int ev
     const int w_pt = pl.w_pt > 0 ? pl.w_pt : g_phone_w, h_pt = pl.h_pt > 0 ? pl.h_pt : g_phone_h;
     *app_w_px = (int) std::lround(w_pt * bs);
     *app_h_px = (int) std::lround(h_pt * bs);
+    *dpi = window_density_dpi(bs);
     *change = (int) o.change;
     return true;
 }
@@ -5410,7 +5416,7 @@ static constexpr int64_t kActivityTransitionWaitMs = 500;
 bool CocoaActivityWindowTransition(const std::string& component, int event, bool occludes,
                                    bool has_request, int request, int behind,
                                    int real_config_changes, int token, int cover_token,
-                                   int* app_w_px, int* app_h_px, int* change) {
+                                   int* app_w_px, int* app_h_px, int* change, int* dpi) {
     if (!g_wp.active || !app_w_px || !app_h_px || !change) return false;
     // A shared control block (the same shape as the bounded nextDrawable handoff
     // in this file): the block may run after the caller gave up waiting, so it
@@ -5419,20 +5425,21 @@ bool CocoaActivityWindowTransition(const std::string& component, int event, bool
         std::mutex mu;
         std::condition_variable cv;
         bool done = false, ok = false;
-        int w = 0, h = 0, change = 0;
+        int w = 0, h = 0, change = 0, dpi = 0;
     };
     auto result = std::make_shared<Result>();
     const std::string comp = component;
     void (^body)(void) = ^{
-        int w = 0, h = 0, ch = 0;
+        int w = 0, h = 0, ch = 0, dpi = 0;
         const bool ok = activity_window_transition_main(comp, event, occludes, has_request,
                                                         request, behind, real_config_changes,
-                                                        token, cover_token, &w, &h, &ch);
+                                                        token, cover_token, &w, &h, &ch, &dpi);
         std::lock_guard<std::mutex> lk(result->mu);
         result->ok = ok;
         result->w = w;
         result->h = h;
         result->change = ch;
+        result->dpi = dpi;
         result->done = true;
         result->cv.notify_all();
     };
@@ -5454,6 +5461,7 @@ bool CocoaActivityWindowTransition(const std::string& component, int event, bool
     if (!result->ok) return false;
     *app_w_px = result->w;
     *app_h_px = result->h;
+    *dpi = result->dpi;
     *change = result->change;
     return true;
 }
@@ -13467,7 +13475,7 @@ static bool MacapkNoteDisplaySize(JNIEnv* env, MTKView* view, int w, int h) {
                                  "Configuration will not follow a resize\n");
             return true;
         }
-        s_mid = env->GetStaticMethodID(c, "macapkNoteSurfaceSize", "(II)Z");
+        s_mid = env->GetStaticMethodID(c, "macapkNoteSurfaceSize", "(III)Z");
         if (!s_mid) {
             env->ExceptionClear();
             env->DeleteLocalRef(c);
@@ -13479,7 +13487,8 @@ static bool MacapkNoteDisplaySize(JNIEnv* env, MTKView* view, int w, int h) {
         s_cls = (jclass) env->NewGlobalRef(c);
         env->DeleteLocalRef(c);
     }
-    const jboolean committed = env->CallStaticBooleanMethod(s_cls, s_mid, (jint) w, (jint) h);
+    const jboolean committed = env->CallStaticBooleanMethod(s_cls, s_mid, (jint) w, (jint) h,
+        (jint) window_density_dpi(view.window.backingScaleFactor));
     if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); return true; }
     return committed == JNI_TRUE;
 }

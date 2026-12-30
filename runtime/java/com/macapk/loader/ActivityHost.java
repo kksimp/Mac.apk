@@ -1921,7 +1921,7 @@ public final class ActivityHost {
             NativeLog.i(TAG, "window: " + component + " inherits the box below (theme window style 0x"
                 + Integer.toHexString(flags) + ": translucent, floating or no-display)");
         }
-        if (box != null && box.length >= 2) DisplayConfig.macapkCommitPolicyBox(box[0], box[1]);
+        if (box != null && box.length >= 4) DisplayConfig.macapkCommitPolicyBox(box[0], box[1], box[3]);
     }
 
     /** restoreTop, before the revealed activity's content and configuration
@@ -1943,7 +1943,7 @@ public final class ActivityHost {
         } catch (Throwable t) {
             NativeLog.w(TAG, "window: reveal of " + owner.getClass().getName() + ": " + t);
         }
-        if (box != null && box.length >= 2) DisplayConfig.macapkCommitPolicyBox(box[0], box[1]);
+        if (box != null && box.length >= 4) DisplayConfig.macapkCommitPolicyBox(box[0], box[1], box[3]);
     }
 
     /** Activity.setRequestedOrientation under the policy (R4, R6): recorded on

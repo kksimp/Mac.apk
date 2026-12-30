@@ -101,7 +101,7 @@ public final class NativeCocoa {
      *  `realConfigChanges` = ActivityInfo.getRealConfigChanged. `token` names
      *  this record; `coverToken` the box owner a start covers, whose box is
      *  remembered for its reveal. Blocks the caller until the AppKit thread has
-     *  applied it (bounded), and answers {appWidthPx, appHeightPx, change} --
+     *  applied it (bounded), and answers {appWidthPx, appHeightPx, change, densityDpi} --
      *  the render view's drawable size -- or null: no policy session, or the
      *  AppKit thread did not answer in time (the box then lands through the
      *  ordinary display commit a frame later). */
